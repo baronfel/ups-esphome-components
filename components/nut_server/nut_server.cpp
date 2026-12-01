@@ -4,7 +4,12 @@
 #include "esphome/core/util.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/version.h"
+#include "../ups_hid/constants_ups.h"
 #include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <sstream>
 #include <iomanip>
 #include <cstring>
@@ -18,6 +23,37 @@
 
 namespace esphome {
 namespace nut_server {
+
+namespace {
+// Standard NUT variables served by LIST VAR; empty values are omitted.
+constexpr const char *NUT_VARIABLES[] = {
+  "device.type", "device.mfr", "device.model", "device.serial", "device.macaddr",
+  "driver.name", "driver.version",
+  "ups.mfr", "ups.model", "ups.status", "ups.serial", "ups.firmware", "ups.firmware.aux",
+  "ups.mfr.date", "ups.vendorid", "ups.productid",
+  "battery.charge", "battery.charge.low", "battery.charge.warning",
+  "battery.voltage", "battery.voltage.nominal", "battery.runtime", "battery.runtime.low",
+  "battery.type", "battery.mfr.date",
+  "input.voltage", "input.voltage.nominal", "input.frequency",
+  "input.transfer.low", "input.transfer.high", "input.sensitivity",
+  "output.voltage", "output.voltage.nominal",
+  "ups.load", "ups.realpower", "ups.realpower.nominal", "ups.power.nominal",
+  "ups.delay.shutdown", "ups.delay.start",
+  "ups.beeper.status", "ups.test.result",
+};
+
+std::string to_lower(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return value;
+}
+
+std::string format_usb_id(uint16_t id) {
+  char buffer[5];
+  snprintf(buffer, sizeof(buffer), "%04x", id);
+  return buffer;
+}
+}  // namespace
 
 NutServerComponent::NutServerComponent() {
   clients_.reserve(DEFAULT_MAX_CLIENTS);
@@ -467,17 +503,7 @@ void NutServerComponent::handle_list_var(NutClient &client, const std::string &a
   std::string response = "BEGIN LIST VAR " + ups_name + "\n";
   
   // Standard NUT variables mapping to actual UPS data
-  std::vector<std::string> variables = {
-    "ups.mfr", "ups.model", "ups.status", "ups.serial", "ups.firmware",
-    "battery.charge", "battery.voltage", "battery.voltage.nominal", "battery.runtime",
-    "input.voltage", "input.voltage.nominal", "input.frequency", 
-    "input.transfer.low", "input.transfer.high",
-    "output.voltage", "output.voltage.nominal", 
-    "ups.load", "ups.realpower.nominal", "ups.power.nominal",
-    "device.macaddr"
-  };
-  
-  for (const auto &var : variables) {
+  for (const char *var : NUT_VARIABLES) {
     std::string value = get_ups_var(var);
     if (!value.empty()) {
       response += "VAR " + ups_name + " " + var + " \"" + value + "\"\n";
@@ -709,14 +735,12 @@ void NutServerComponent::handle_legacy_list_vars(NutClient &client, const std::s
   std::string response = "";
   
   // Simple list format for legacy upsc -l support
-  response += "ups.mfr\n";
-  response += "ups.model\n";
-  response += "battery.charge\n";
-  response += "input.voltage\n";
-  response += "output.voltage\n";
-  response += "ups.load\n";
-  response += "battery.runtime\n";
-  response += "ups.status\n";
+  for (const char *var : NUT_VARIABLES) {
+    if (!get_ups_var(var).empty()) {
+      response += var;
+      response += "\n";
+    }
+  }
   
   send_response(client, response);
 }
@@ -757,8 +781,11 @@ std::string NutServerComponent::get_ups_var(const std::string &var_name) {
   }
   
   // Map variable names to data using data provider pattern
-  if (var_name == "ups.mfr") return get_ups_manufacturer();
-  if (var_name == "ups.model") return get_ups_model();
+  if (var_name == "ups.mfr" || var_name == "device.mfr") return get_ups_manufacturer();
+  if (var_name == "ups.model" || var_name == "device.model") return get_ups_model();
+  if (var_name == "device.type") return "ups";
+  if (var_name == "driver.name") return "esphome-ups_hid";
+  if (var_name == "driver.version") return ESPHOME_VERSION;
   if (var_name == "device.macaddr") {
     // Match the MAC address ESPHome reports so Home Assistant can link the NUT and ESPHome devices.
     uint8_t mac[6];
@@ -771,17 +798,44 @@ std::string NutServerComponent::get_ups_var(const std::string &var_name) {
     auto ups_data = ups_hid_->get_ups_data();
     
     // Device information variables
-    if (var_name == "ups.serial" && !ups_data.device.serial_number.empty()) {
+    if ((var_name == "ups.serial" || var_name == "device.serial") && !ups_data.device.serial_number.empty()) {
       return ups_data.device.serial_number;
     }
     if (var_name == "ups.firmware" && !ups_data.device.firmware_version.empty()) {
       return ups_data.device.firmware_version;
+    }
+    if (var_name == "ups.firmware.aux" && !ups_data.device.firmware_aux.empty()) {
+      return ups_data.device.firmware_aux;
+    }
+    if (var_name == "ups.mfr.date" && !ups_data.device.mfr_date.empty()) {
+      return ups_data.device.mfr_date;
+    }
+    if (var_name == "ups.vendorid" && ups_data.device.usb_vendor_id != 0) {
+      return format_usb_id(ups_data.device.usb_vendor_id);
+    }
+    if (var_name == "ups.productid" && ups_data.device.usb_product_id != 0) {
+      return format_usb_id(ups_data.device.usb_product_id);
     }
     
     // Battery variables
     if (var_name == "battery.charge") {
       float battery_level = ups_hid_->get_battery_level();
       if (battery_level >= 0) return std::to_string(static_cast<int>(battery_level));
+    }
+    if (var_name == "battery.charge.low" && !std::isnan(ups_data.battery.charge_low)) {
+      return std::to_string(static_cast<int>(ups_data.battery.charge_low));
+    }
+    if (var_name == "battery.charge.warning" && !std::isnan(ups_data.battery.charge_warning)) {
+      return std::to_string(static_cast<int>(ups_data.battery.charge_warning));
+    }
+    if (var_name == "battery.runtime.low" && !std::isnan(ups_data.battery.runtime_low)) {
+      return std::to_string(static_cast<int>(ups_data.battery.runtime_low * 60));
+    }
+    if (var_name == "battery.type" && !ups_data.battery.type.empty()) {
+      return ups_data.battery.type;
+    }
+    if (var_name == "battery.mfr.date" && !ups_data.battery.mfr_date.empty()) {
+      return ups_data.battery.mfr_date;
     }
     if (var_name == "battery.voltage" && !std::isnan(ups_data.battery.voltage)) {
       return format_nut_value(std::to_string(ups_data.battery.voltage));
@@ -811,6 +865,10 @@ std::string NutServerComponent::get_ups_var(const std::string &var_name) {
     if (var_name == "input.transfer.high" && !std::isnan(ups_data.power.input_transfer_high)) {
       return format_nut_value(std::to_string(ups_data.power.input_transfer_high));
     }
+    if (var_name == "input.sensitivity") {
+      std::string sensitivity = to_lower(ups_data.config.input_sensitivity);
+      if (!sensitivity.empty() && sensitivity != "unknown") return sensitivity;
+    }
     
     // Output power variables
     if (var_name == "output.voltage") {
@@ -829,8 +887,33 @@ std::string NutServerComponent::get_ups_var(const std::string &var_name) {
     if (var_name == "ups.realpower.nominal" && !std::isnan(ups_data.power.realpower_nominal)) {
       return std::to_string(static_cast<int>(ups_data.power.realpower_nominal));
     }
+    if (var_name == "ups.realpower" && !std::isnan(ups_data.power.realpower_nominal) &&
+        !std::isnan(ups_data.power.load_percent)) {
+      // Estimated from load percentage; the UPS does not report measured output power.
+      float realpower = ups_data.power.realpower_nominal * ups_data.power.load_percent / 100.0f;
+      return std::to_string(static_cast<int>(std::lround(realpower)));
+    }
     if (var_name == "ups.power.nominal" && !std::isnan(ups_data.power.apparent_power_nominal)) {
       return std::to_string(static_cast<int>(ups_data.power.apparent_power_nominal));
+    }
+    
+    // Configuration and test variables
+    if (var_name == "ups.delay.shutdown" && ups_data.config.delay_shutdown >= 0) {
+      return std::to_string(ups_data.config.delay_shutdown);
+    }
+    if (var_name == "ups.delay.start" && ups_data.config.delay_start >= 0) {
+      return std::to_string(ups_data.config.delay_start);
+    }
+    if (var_name == "ups.beeper.status") {
+      std::string beeper = to_lower(ups_data.config.beeper_status);
+      // Protocols report either NUT states or beeper action names.
+      if (beeper == "enable") beeper = "enabled";
+      if (beeper == "disable") beeper = "disabled";
+      if (beeper == "mute") beeper = "muted";
+      if (beeper == "enabled" || beeper == "disabled" || beeper == "muted") return beeper;
+    }
+    if (var_name == "ups.test.result" && !ups_data.test.ups_test_result.empty()) {
+      return ups_data.test.ups_test_result;
     }
   }
   
@@ -979,6 +1062,16 @@ std::string NutServerComponent::get_ups_status() const {
   if (ups_hid_->is_charging()) {
     if (!status.empty()) status += " ";
     status += "CHRG";  // Charging
+  }
+  
+  if (ups_hid_->is_overloaded()) {
+    if (!status.empty()) status += " ";
+    status += "OVER";  // Overloaded
+  }
+  
+  if (ups_hid_->get_ups_data().test.ups_test_result == ups_hid::test::RESULT_IN_PROGRESS) {
+    if (!status.empty()) status += " ";
+    status += "TEST";  // Test in progress
   }
   
   if (ups_hid_->has_fault()) {

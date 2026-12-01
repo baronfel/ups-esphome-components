@@ -106,37 +106,54 @@ The following instant commands are supported when the UPS hardware supports them
 
 ## Exposed NUT Variables
 
-The following NUT variables are exposed based on available UPS data:
+The following NUT variables are exposed when the UPS reports the underlying data. Variables with no data are omitted.
 
-### Device Information
-- `ups.mfr` - Manufacturer name
-- `ups.model` - UPS model
-- `ups.serial` - Serial number
-- `ups.firmware` - Firmware version
+### Device and Driver Information
+- `device.type` - Always `ups`
+- `device.mfr` / `ups.mfr` - Manufacturer name
+- `device.model` / `ups.model` - UPS model
+- `device.serial` / `ups.serial` - Serial number
 - `device.macaddr` - ESP32 MAC address. Home Assistant uses it to link the NUT device with the ESPHome device.
+- `driver.name` - Always `esphome-ups_hid`
+- `driver.version` - ESPHome version used to build the firmware
+- `ups.firmware` / `ups.firmware.aux` - Firmware versions
+- `ups.mfr.date` - UPS manufacture date
+- `ups.vendorid` / `ups.productid` - USB vendor and product IDs (4-digit hex)
 
 ### Battery Status
 - `battery.charge` - Battery charge percentage (0-100)
-- `battery.voltage` - Battery voltage
+- `battery.charge.low` - Low battery threshold (%)
+- `battery.charge.warning` - Battery warning threshold (%)
+- `battery.voltage` / `battery.voltage.nominal` - Battery voltage
 - `battery.runtime` - Estimated runtime in seconds
+- `battery.runtime.low` - Low runtime threshold in seconds
 - `battery.type` - Battery chemistry type
+- `battery.mfr.date` - Battery manufacture date
 
 ### Power Status
-- `input.voltage` - Input voltage from mains
-- `output.voltage` - Output voltage to load
+- `input.voltage` / `input.voltage.nominal` - Input voltage from mains
+- `input.frequency` - Input frequency
+- `input.transfer.low` / `input.transfer.high` - Transfer voltages
+- `input.sensitivity` - Input sensitivity (`high`, `normal`, `low` or `auto`)
+- `output.voltage` / `output.voltage.nominal` - Output voltage to load
 - `ups.load` - Load percentage (0-100)
-- `ups.power` - Output power in watts
+- `ups.realpower` - Output power in watts, estimated as `ups.realpower.nominal` × `ups.load` / 100
+- `ups.realpower.nominal` - Nominal real power in watts
+- `ups.power.nominal` - Nominal apparent power in VA
 - `ups.status` - Combined status flags:
   - `OL` - Online (mains power present)
   - `OB` - On Battery
   - `LB` - Low Battery
   - `CHRG` - Charging
+  - `OVER` - Overloaded (load above 95%)
   - `TEST` - Test in progress
   - `ALARM` - Alarm condition
 
-### Configuration
+### Configuration and Tests
 - `ups.delay.shutdown` - Shutdown delay in seconds
 - `ups.delay.start` - Startup delay in seconds
+- `ups.beeper.status` - `enabled`, `disabled` or `muted`
+- `ups.test.result` - Result of the last UPS test
 
 ## Client Connection Examples
 
