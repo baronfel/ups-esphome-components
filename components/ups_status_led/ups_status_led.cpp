@@ -316,6 +316,7 @@ float UpsStatusLedComponent::calculate_brightness() {
 }
 
 bool UpsStatusLedComponent::is_night_time() const {
+#ifdef USE_TIME
   if (!time_ || !time_->now().is_valid()) {
     return false;
   }
@@ -331,6 +332,9 @@ bool UpsStatusLedComponent::is_night_time() const {
   } else {
     return (current_time_minutes >= start_time_minutes || current_time_minutes < end_time_minutes);
   }
+#else
+  return false;
+#endif
 }
 
 

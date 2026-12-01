@@ -86,6 +86,10 @@ UPS USB Port (Type-B)  ←→  USB Cable  ←→  ESP32-S3 USB OTG Port
 
 ## Configuration Reference
 
+Entity platforms (`sensor`, `binary_sensor`, `text_sensor`, `button`, and `number`) are optional.
+Configure only the platforms you need. Empty platform sections are not required for compilation.
+The `ups_hid` component also works without entities as a data provider for `nut_server` or lambdas.
+
 ### Sensor Overview
 
 | Sensor Package | Count | Description |

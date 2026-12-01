@@ -39,11 +39,17 @@ BINARY_SENSOR_TYPES = {
 }
 
 
-CONFIG_SCHEMA = binary_sensor.binary_sensor_schema(UpsHidBinarySensor).extend(
+CONFIG_SCHEMA = cv.typed_schema(
     {
-        cv.GenerateID(CONF_UPS_HID_ID): cv.use_id(UpsHidComponent),
-        cv.Required(CONF_TYPE): cv.one_of(*BINARY_SENSOR_TYPES, lower=True),
-    }
+        sensor_type: binary_sensor.binary_sensor_schema(
+            UpsHidBinarySensor,
+            device_class=defaults["device_class"],
+        ).extend({
+            cv.GenerateID(CONF_UPS_HID_ID): cv.use_id(UpsHidComponent),
+        })
+        for sensor_type, defaults in BINARY_SENSOR_TYPES.items()
+    },
+    lower=True,
 )
 
 
@@ -55,11 +61,3 @@ async def to_code(config):
     sensor_type = config[CONF_TYPE]
     cg.add(var.set_sensor_type(sensor_type))
     cg.add(parent.register_binary_sensor(var, sensor_type))
-
-    # Apply sensor type specific configuration
-    if sensor_type in BINARY_SENSOR_TYPES:
-        sensor_config = BINARY_SENSOR_TYPES[sensor_type]
-
-        # Override config with sensor type defaults if not specified
-        if "device_class" not in config and "device_class" in sensor_config:
-            cg.add(var.set_device_class(sensor_config["device_class"]))

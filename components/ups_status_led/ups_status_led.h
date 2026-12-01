@@ -2,7 +2,9 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#ifdef USE_TIME
 #include "esphome/components/time/real_time_clock.h"
+#endif
 #include "../ups_hid/ups_hid.h"
 
 // Light component include
@@ -60,7 +62,9 @@ class UpsStatusLedComponent : public Component {
   // Configuration setters
   void set_ups_hid(ups_hid::UpsHidComponent *ups) { ups_hid_ = ups; }
   void set_light(light::LightState *light) { light_ = light; }
+#ifdef USE_TIME
   void set_time(time::RealTimeClock *time) { time_ = time; }
+#endif
   
   // Basic settings
   void set_enabled(bool enabled) { enabled_ = enabled; }
@@ -164,7 +168,9 @@ class UpsStatusLedComponent : public Component {
   // Dependencies (Dependency Inversion principle)
   ups_hid::UpsHidComponent *ups_hid_{nullptr};
   light::LightState *light_{nullptr};
+#ifdef USE_TIME
   time::RealTimeClock *time_{nullptr};
+#endif
   
   // Configuration
   bool enabled_{true};

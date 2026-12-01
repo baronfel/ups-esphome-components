@@ -71,6 +71,8 @@ ups_status_led:
     end_time: "07:00"          # End time HH:MM (default: 07:00)
 ```
 
+Without `time_id`, night mode does not change LED brightness.
+
 ## Home Assistant Entities
 
 The component automatically creates these entities (via `ups_led_controls.yaml`):

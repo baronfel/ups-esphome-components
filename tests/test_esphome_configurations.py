@@ -3,12 +3,65 @@ ESPHome UPS HID Configuration Tests
 Tests ESPHome configurations for validation, compilation, and simulation
 """
 
-import pytest
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
+import yaml
 
 
 class TestConfigurationValidation:
     """Test ESPHome configuration validation"""
+
+    @pytest.mark.validation
+    def test_sensor_metadata(self, workspace_root, tmp_path):
+        """Check type defaults and explicit metadata overrides."""
+        config = {
+            "esphome": {"name": "ups-metadata-test"},
+            "esp32": {
+                "board": "esp32-s3-devkitc-1",
+                "framework": {"type": "esp-idf"},
+            },
+            "external_components": [{
+                "source": {"type": "local", "path": str(workspace_root / "components")},
+            }],
+            "ups_hid": {"id": "ups_monitor"},
+            "sensor": [
+                {"platform": "ups_hid", "name": "Battery", "type": "battery_level"},
+                {
+                    "platform": "ups_hid", "name": "Custom", "type": "battery_level",
+                    "unit_of_measurement": "V", "device_class": "voltage", "accuracy_decimals": 2,
+                },
+                {"platform": "ups_hid", "name": "Frequency", "type": "frequency"},
+            ],
+            "binary_sensor": [
+                {"platform": "ups_hid", "name": "Online", "type": "online"},
+                {"platform": "ups_hid", "name": "Custom Online", "type": "online", "device_class": "power"},
+            ],
+        }
+        config_path = tmp_path / "metadata.yaml"
+        config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-m", "esphome", "config", str(config_path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            cwd=workspace_root,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        validated = yaml.safe_load(result.stdout)
+        battery, custom, frequency = validated["sensor"]
+        assert battery["unit_of_measurement"] == "%"
+        assert battery["device_class"] == "battery"
+        assert battery["accuracy_decimals"] == 1
+        assert custom["unit_of_measurement"] == "V"
+        assert custom["device_class"] == "voltage"
+        assert custom["accuracy_decimals"] == 2
+        assert frequency["unit_of_measurement"] == "Hz"
+        assert not frequency.get("device_class")
+        assert validated["binary_sensor"][0]["device_class"] == "connectivity"
+        assert validated["binary_sensor"][1]["device_class"] == "power"
     
     @pytest.mark.validation
     @pytest.mark.ci
@@ -83,6 +136,86 @@ class TestConfigurationValidation:
 
 class TestConfigurationCompilation:
     """Test ESPHome configuration compilation (MANDATORY)"""
+
+    @pytest.mark.compilation
+    @pytest.mark.slow
+    @pytest.mark.parametrize("variant, platforms", [
+        ("data-provider", ()),
+        ("sensor-only", ("sensor",)),
+        ("all-platforms", ("sensor", "binary_sensor", "text_sensor", "button", "number")),
+        ("integrations", ()),
+        ("integrations-time", ()),
+    ], ids=["data-provider", "sensor-only", "all-platforms", "integrations", "integrations-time"])
+    def test_optional_platform_builds(self, workspace_root, tmp_path, variant, platforms):
+        """Compile with absent, partial, and complete entity platforms."""
+        name = f"ups-compat-{variant}"
+        config = {
+            "esphome": {
+                "name": name,
+                "build_path": str(workspace_root / "build" / name),
+            },
+            "esp32": {
+                "board": "esp32-s3-devkitc-1",
+                "framework": {"type": "esp-idf"},
+            },
+            "logger": {},
+            "external_components": [{
+                "source": {
+                    "type": "local",
+                    "path": str(workspace_root / "components"),
+                },
+            }],
+            "ups_hid": {"id": "ups_monitor", "simulation_mode": True},
+        }
+        entity_options = {
+            "sensor": {"type": "battery_level"},
+            "binary_sensor": {"type": "online"},
+            "text_sensor": {"type": "status"},
+            "button": {"beeper_action": "mute"},
+            "number": {"delay_type": "shutdown"},
+        }
+        for platform in platforms:
+            config[platform] = [{
+                "platform": "ups_hid",
+                "ups_hid_id": "ups_monitor",
+                "name": f"UPS {platform}",
+                **entity_options[platform],
+            }]
+
+        if variant.startswith("integrations"):
+            config.update({
+                "wifi": {"ssid": "TestNetwork", "password": "TestPassword"},
+                "nut_server": {"ups_hid_id": "ups_monitor"},
+                "output": [{
+                    "platform": "template",
+                    "id": "led_output",
+                    "type": "float",
+                    "write_action": [{"lambda": ""}],
+                }],
+                "light": [{
+                    "platform": "monochromatic",
+                    "id": "status_light",
+                    "output": "led_output",
+                }],
+                "ups_status_led": {
+                    "ups_hid_id": "ups_monitor",
+                    "light_id": "status_light",
+                },
+            })
+            if variant == "integrations-time":
+                config["time"] = [{"platform": "sntp", "id": "ups_time", "timezone": "UTC"}]
+                config["ups_status_led"]["time_id"] = "ups_time"
+
+        config_path = tmp_path / "optional_platforms.yaml"
+        config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-m", "esphome", "compile", str(config_path)],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            cwd=workspace_root,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
     
     @pytest.mark.compilation
     @pytest.mark.slow
