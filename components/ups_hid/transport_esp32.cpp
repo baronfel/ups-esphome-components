@@ -799,6 +799,14 @@ void Esp32UsbTransport::usb_lib_task(void* arg) {
     };
 
     esp_err_t ret = usb_host_install(&host_config);
+    if (ret == ESP_ERR_INVALID_STATE) {
+        // Another component (e.g. ESPHome's usb_host) already installed the library and
+        // runs its event loop. Share it and keep the client task running.
+        ESP_LOGW(ESP32_USB_TAG, "USB Host library already installed by another component - sharing it. "
+                 "Remove 'usb_host:' from your config if UPS detection is unreliable.");
+        vTaskDelete(nullptr);
+        return;
+    }
     if (ret != ESP_OK) {
         ESP_LOGE(ESP32_USB_TAG, "USB Host install failed: %s", esp_err_to_name(ret));
         transport->usb_tasks_running_ = false; // Stop other tasks
