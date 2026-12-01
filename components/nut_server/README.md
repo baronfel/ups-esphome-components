@@ -113,6 +113,7 @@ The following NUT variables are exposed based on available UPS data:
 - `ups.model` - UPS model
 - `ups.serial` - Serial number
 - `ups.firmware` - Firmware version
+- `device.macaddr` - ESP32 MAC address. Home Assistant uses it to link the NUT device with the ESPHome device.
 
 ### Battery Status
 - `battery.charge` - Battery charge percentage (0-100)

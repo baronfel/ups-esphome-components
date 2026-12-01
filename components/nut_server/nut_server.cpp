@@ -3,6 +3,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include <algorithm>
 #include <sstream>
 #include <iomanip>
@@ -472,7 +473,8 @@ void NutServerComponent::handle_list_var(NutClient &client, const std::string &a
     "input.voltage", "input.voltage.nominal", "input.frequency", 
     "input.transfer.low", "input.transfer.high",
     "output.voltage", "output.voltage.nominal", 
-    "ups.load", "ups.realpower.nominal", "ups.power.nominal"
+    "ups.load", "ups.realpower.nominal", "ups.power.nominal",
+    "device.macaddr"
   };
   
   for (const auto &var : variables) {
@@ -757,6 +759,13 @@ std::string NutServerComponent::get_ups_var(const std::string &var_name) {
   // Map variable names to data using data provider pattern
   if (var_name == "ups.mfr") return get_ups_manufacturer();
   if (var_name == "ups.model") return get_ups_model();
+  if (var_name == "device.macaddr") {
+    // Match the MAC address ESPHome reports so Home Assistant can link the NUT and ESPHome devices.
+    uint8_t mac[6];
+    char mac_str[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+    get_mac_address_raw(mac);
+    return format_mac_addr_upper(mac, mac_str);
+  }
   
   if (ups_hid_) {
     auto ups_data = ups_hid_->get_ups_data();
