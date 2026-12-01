@@ -42,19 +42,19 @@ void UpsDelayNumber::control(float value) {
   
   if (success) {
     // Update displayed value if write succeeded
-    this->publish_state(value);
+    this->update_value(value);
     ESP_LOGI(TAG_NUMBER, "%s delay set successfully to %.0f seconds", 
              this->delay_type_to_string(), value);
   } else {
     ESP_LOGW(TAG_NUMBER, "Failed to set %s delay", this->delay_type_to_string());
-    // Optionally refresh from device to show actual value
     this->parent_->request_delay_refresh();
   }
 }
 
 void UpsDelayNumber::update_value(float value) {
-  if (!std::isnan(value) && this->state != value) {
+  if (!std::isnan(value) && (!this->has_published_value_ || this->state != value)) {
     this->publish_state(value);
+    this->has_published_value_ = true;
   }
 }
 

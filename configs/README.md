@@ -73,7 +73,7 @@ Advanced monitoring (17 additional sensors) for feature-rich devices:
 **Power & Configuration**:
 - `ups_realpower_nominal`, `ups_delay_shutdown`, `ups_delay_start`, `ups_delay_reboot`
 
-**Dynamic Timer Monitoring** (negative values = no active countdown):
+**Timer Monitoring** (negative values = inactive; positive values = reported countdown):
 - `ups_timer_shutdown`, `ups_timer_start`, `ups_timer_reboot`
 - `battery_runtime_low`
 
@@ -93,17 +93,19 @@ Complete control functionality (10 buttons + test monitoring):
 **Grouped version** separates beeper controls from test controls in web interface
 
 #### `timer_sensors.yaml` / `timer_sensors_grouped.yaml`
-Real-time countdown timer monitoring (5 sensors + analysis):
+Timer monitoring (3 timer sensors + 2 analysis sensors):
 
 **Active Timer Monitoring**: `ups_timer_shutdown`, `ups_timer_start`, `ups_timer_reboot`
 **Timer Analysis**: `active_timer_count`, `fast_polling_status`
-**Real-time Updates**: Component automatically switches to fast polling during countdowns
+**Protocol Support**: APC may report live countdowns; CyberPower currently reports configured delays; Generic HID has no timer reads
+**Fast Polling**: Component reads timer reports every 2 seconds when a positive countdown is reported
 **Grouped version** places all timer-related entities in dedicated section
 
 #### `delay_config.yaml`
 UPS delay configuration package (3 number entities + automation scripts):
 
-**Delay Configuration**: `shutdown`, `start`, `reboot` delays (0-600 seconds)
+**Delay Configuration**: `shutdown`, `start`, `reboot` values are synchronized from UPS reports and written through HID
+**Limits**: Shared examples default to APC-safe ranges (shutdown 600s, start/reboot 255s); CyberPower examples allow 7200s. Set the `delay_*_max` substitutions for other devices.
 **Protocol Support**: CyberPower (full), Generic HID (multi-vendor), APC (INPUT-ONLY fallback)
 **Scripts**: Default delay application and configuration reading
 **Home Assistant**: Number entities with proper device classes and validation
@@ -392,7 +394,7 @@ Begin with `basic_test.yaml` to verify device detection and protocol compatibili
 Add packages incrementally:
 - Start with `base_ups.yaml` + `essential_sensors.yaml`
 - Add `extended_sensors.yaml` if you need advanced metrics
-- Add `timer_sensors.yaml` for real-time countdown monitoring
+- Add `timer_sensors.yaml` for UPS timer data (live countdown support varies by protocol)
 - Include `ups_controls.yaml` for interactive features
 - Apply device-specific packages last
 - Optionally use `*_grouped.yaml` + `entity_groups.yaml` for organized web interface

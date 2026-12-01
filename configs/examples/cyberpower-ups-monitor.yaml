@@ -6,11 +6,14 @@ substitutions:
   name: "cyberpower-ups-monitor"
   friendly_name: "CyberPower UPS Monitor"
   simulation_mode: "false"        # Set to "true" for testing without hardware
+  delay_shutdown_max: "7200"
+  delay_start_max: "7200"
+  delay_reboot_max: "7200"
 
 esphome:
   name: "${name}"
   friendly_name: "${friendly_name}"
-  comment: "CyberPower CP1500EPFCLCD Monitor with comprehensive timer support"
+  comment: "CyberPower CP1500EPFCLCD Monitor with delay configuration"
 
 # Use modular configuration packages
 packages:
@@ -108,9 +111,9 @@ script:
                 level: ERROR
             # Add emergency server shutdown logic here
 
-# Enhanced monitoring for CyberPower timer functionality
+# CyberPower currently reports configured timer values, not live countdowns.
 interval:
-  # Monitor timer status every 15 seconds (component handles fast polling automatically)
+  # Log timer values every 15 seconds.
   - interval: 15s
     then:
       - script.execute: timer_countdown_alert
@@ -121,26 +124,6 @@ interval:
     then:
       - script.execute: cyberpower_detailed_status
 
-# Expected Timer Behavior:
-# Normal Operation:
-# - ups_timer_shutdown: -60 (CyberPower default delay)
-# - ups_timer_start: -120 (CyberPower default startup delay)  
-# - ups_timer_reboot: -60 (same as shutdown)
-# - active_timer_count: 0
-# - fast_polling_status: 0
-# - Component polls every 10 seconds (from device config)
-
-# During UPS Shutdown:
-# - ups_timer_shutdown: 60→59→58→57... (LIVE COUNTDOWN!)
-# - Component automatically switches to 2-second polling
-# - active_timer_count: 1
-# - fast_polling_status: 1
-# - Critical alerts trigger for emergency server shutdown
-
-# During UPS Startup:
-# - ups_timer_start: 120→119→118... (LIVE COUNTDOWN!)
-# - Component uses 2-second fast polling
-# - Coordination for sequential server startup
-
-# Custom automations would be handled in Home Assistant
-# The timer sensors enable sophisticated countdown-based automation
+# CyberPower delay settings are readable and writable, but this protocol
+# currently does not expose live shutdown/startup countdowns. The warning
+# automation above will only trigger if a positive countdown is reported.

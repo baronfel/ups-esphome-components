@@ -2279,9 +2279,9 @@ bool ApcHidProtocol::set_shutdown_delay(int seconds) {
 bool ApcHidProtocol::set_start_delay(int seconds) {
   ESP_LOGI(APC_HID_TAG, "Setting start/reboot delay to %d seconds", seconds);
   
-  // Validate range (0-600 seconds = 0-10 minutes for APC)
-  if (seconds < 0 || seconds > 600) {
-    ESP_LOGW(APC_HID_TAG, "Start delay %d seconds out of range (0-600)", seconds);
+  // APC stores start/reboot delay in a single byte.
+  if (seconds < 0 || seconds > 255) {
+    ESP_LOGW(APC_HID_TAG, "Start delay %d seconds out of range (0-255)", seconds);
     return false;
   }
   
@@ -2294,7 +2294,7 @@ bool ApcHidProtocol::set_start_delay(int seconds) {
   // APC uses report 0x40 for reboot/start delay
   // Format: Report ID 0x40, 1 byte seconds value (limited to 255 seconds)
   uint8_t delay_data[1];
-  delay_data[0] = std::min(seconds, 255);  // Limit to 255 for single byte
+  delay_data[0] = seconds;
   
   ESP_LOGD(APC_HID_TAG, "Writing start/reboot delay: Report 0x%02X, Value: %d (0x%02X)", 
            APC_REPORT_ID_DELAY_REBOOT, delay_data[0], delay_data[0]);

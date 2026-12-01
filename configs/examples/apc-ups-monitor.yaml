@@ -105,7 +105,7 @@ script:
 
 # Enhanced monitoring for APC timer functionality
 interval:
-  # Monitor timer status every 15 seconds (component handles fast polling automatically)
+  # Monitor timer status every 15 seconds; positive countdowns are polled every 2 seconds.
   - interval: 15s
     then:
       - script.execute: timer_countdown_alert
@@ -120,9 +120,9 @@ interval:
 # - fast_polling_status: 0
 # - Component polls every 15 seconds (from device config)
 
-# During UPS Shutdown:
-# - ups_timer_shutdown: 20→19→18→17... (LIVE COUNTDOWN!)
-# - Component automatically switches to 2-second polling
+# During an APC-reported shutdown countdown:
+# - ups_timer_shutdown reports a positive remaining time
+# - Component switches to 2-second timer-report reads
 # - active_timer_count: 1
 # - fast_polling_status: 1
 # - Critical alerts trigger for emergency server shutdown

@@ -12,6 +12,9 @@
 #include "protocol_generic.h"
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
+#ifdef USE_NUMBER
+#include "control_number.h"
+#endif
 #include <cinttypes>
 #include <functional>
 #include <cmath>
@@ -30,6 +33,10 @@ void UpsHidComponent::setup() {
   
   // Protocol detection is deferred to update() method to handle asynchronous USB enumeration
   ESP_LOGCONFIG(TAG, log_messages::SETUP_COMPLETE);
+}
+
+void UpsHidComponent::loop() {
+  check_and_update_timers();
 }
 
 void UpsHidComponent::update() {
@@ -259,25 +266,26 @@ bool UpsHidComponent::read_ups_data() {
 void UpsHidComponent::update_sensors() {
   std::lock_guard<std::mutex> lock(data_mutex_);
   
-  // Check if any sensors are registered - if not, skip sensor updates
-  size_t total_sensors = 0;
+  // Skip entity updates when the component is only used as a data provider.
+  size_t total_entities = 0;
 #ifdef USE_SENSOR
-  total_sensors += sensors_.size();
+  total_entities += sensors_.size();
 #endif
 #ifdef USE_BINARY_SENSOR
-  total_sensors += binary_sensors_.size();
+  total_entities += binary_sensors_.size();
 #endif
 #ifdef USE_TEXT_SENSOR
-  total_sensors += text_sensors_.size();
+  total_entities += text_sensors_.size();
 #endif
+  total_entities += delay_numbers_.size();
   
-  if (total_sensors == 0) {
+  if (total_entities == 0) {
     // Data provider mode - no sensor entities, just providing data for direct access
     ESP_LOGVV(TAG, "Data provider mode: no sensors registered, data available via direct access methods");
     return;
   }
   
-  ESP_LOGVV(TAG, "Updating %zu registered sensor entities", total_sensors);
+  ESP_LOGVV(TAG, "Updating %zu registered entities", total_entities);
   
   // Update all registered sensors with current data
 #ifdef USE_SENSOR  
@@ -399,14 +407,27 @@ void UpsHidComponent::update_sensors() {
 #endif
   
   // Update delay number components
+#ifdef USE_NUMBER
   for (auto* delay_number : delay_numbers_) {
     if (delay_number != nullptr) {
-      // Determine which delay value to use based on the delay type
-      // This will be handled by the number component itself
-      // We just need to trigger an update with the current config values
-      // The number component will query the appropriate value
+      int16_t value = -1;
+      switch (delay_number->get_delay_type()) {
+        case DELAY_SHUTDOWN:
+          value = ups_data_.config.delay_shutdown;
+          break;
+        case DELAY_START:
+          value = ups_data_.config.delay_start;
+          break;
+        case DELAY_REBOOT:
+          value = ups_data_.config.delay_reboot;
+          break;
+      }
+      if (value >= 0) {
+        delay_number->update_value(value);
+      }
     }
   }
+#endif
   
   // Log sensor counts (conditional on platform availability)
 #ifdef USE_SENSOR
@@ -614,7 +635,10 @@ void UpsHidComponent::check_and_update_timers() {
   // Check if we need to poll timers
   bool should_poll_timers = false;
   
-  if (fast_polling_mode_) {
+  if (delay_refresh_requested_) {
+    should_poll_timers = true;
+    delay_refresh_requested_ = false;
+  } else if (fast_polling_mode_) {
     // In fast polling mode, check every 2 seconds
     if (now - last_timer_poll_ >= FAST_POLL_INTERVAL_MS) {
       should_poll_timers = true;
@@ -630,11 +654,13 @@ void UpsHidComponent::check_and_update_timers() {
     last_timer_poll_ = now;
     
     // Try to read timer data
-    UpsData timer_data = ups_data_;  // Copy current data
+    UpsData timer_data = get_ups_data();
     if (active_protocol_->read_timer_data(timer_data)) {
-      // Update only timer-related fields
       {
         std::lock_guard<std::mutex> lock(data_mutex_);
+        ups_data_.config.delay_shutdown = timer_data.config.delay_shutdown;
+        ups_data_.config.delay_start = timer_data.config.delay_start;
+        ups_data_.config.delay_reboot = timer_data.config.delay_reboot;
         ups_data_.test.timer_shutdown = timer_data.test.timer_shutdown;
         ups_data_.test.timer_start = timer_data.test.timer_start;
         ups_data_.test.timer_reboot = timer_data.test.timer_reboot;

@@ -68,6 +68,7 @@ namespace esphome
       ~UpsHidComponent() = default;
 
       void setup() override;
+      void loop() override;
       void update() override;
       void dump_config() override;
       float get_setup_priority() const override { return setup_priority::DATA; }
@@ -127,7 +128,7 @@ namespace esphome
       bool set_shutdown_delay(int seconds);
       bool set_start_delay(int seconds);
       bool set_reboot_delay(int seconds);
-      void request_delay_refresh() { /* No-op for now - could trigger update if needed */ }
+      void request_delay_refresh() { delay_refresh_requested_ = true; }
 
       // Sensor registration methods (conditional on platform availability)
 #ifdef USE_SENSOR      
@@ -161,6 +162,7 @@ namespace esphome
       
       // Fast polling for timer countdown
       bool fast_polling_mode_{false};
+      bool delay_refresh_requested_{false};
       uint32_t last_timer_poll_{0};
       static constexpr uint32_t FAST_POLL_INTERVAL_MS = 2000;  // 2 seconds during countdown
       

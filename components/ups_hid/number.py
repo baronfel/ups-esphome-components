@@ -33,8 +33,8 @@ CONFIG_SCHEMA = number.number_schema(
     {
         cv.GenerateID(CONF_UPS_HID_ID): cv.use_id(UpsHidComponent),
         cv.Required(CONF_DELAY_TYPE): cv.enum(DELAY_TYPES, lower=True),
-        cv.Optional("min_value", default=0): cv.float_range(min=0, max=3600),
-        cv.Optional("max_value", default=600): cv.float_range(min=0, max=7200),
+        cv.Optional("min_value", default=0): cv.float_range(min=0, max=7200),
+        cv.Optional("max_value", default=7200): cv.float_range(min=0, max=7200),
         cv.Optional("step", default=10): cv.positive_float,
     }
 )

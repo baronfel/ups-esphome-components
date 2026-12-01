@@ -1,13 +1,14 @@
 # Timer Sensors Package
-# Real-time countdown timer sensors for UPS shutdown/startup sequences
+# UPS timer sensors; countdown availability depends on the selected protocol
 # Use with: packages: timer_sensors: !include configs/timer_sensors.yaml
 
 sensor:
   # ==================== TIMER COUNTDOWN SENSORS ====================
-  # These sensors show REAL-TIME countdowns during UPS operations
+  # APC may report live countdowns. CyberPower currently reports configured
+  # delay values only, and Generic HID does not implement timer reads.
   # Normal operation: Negative values (e.g., -60, -120)
   # Active countdown: Positive values (e.g., 60, 59, 58, 57...)
-  # Fast polling: Automatically switches to 2-second intervals during countdown
+  # The component polls these reports every 2 seconds when a positive countdown is detected.
   
   - platform: ups_hid
     ups_hid_id: ups_monitor
@@ -19,8 +20,7 @@ sensor:
     state_class: measurement
     accuracy_decimals: 0
     icon: "mdi:timer-outline"
-    # Shows countdown during UPS shutdown sequence (e.g., 60→59→58...)
-    # Negative during normal operation (e.g., -60)
+    # Positive values indicate a reported countdown; negative values are inactive.
 
   - platform: ups_hid
     ups_hid_id: ups_monitor
@@ -32,8 +32,7 @@ sensor:
     state_class: measurement
     accuracy_decimals: 0
     icon: "mdi:timer-outline"
-    # Shows countdown during UPS startup sequence (e.g., 120→119→118...)
-    # Negative during normal operation (e.g., -120)
+    # Positive values indicate a reported countdown; negative values are inactive.
 
   - platform: ups_hid
     ups_hid_id: ups_monitor
@@ -45,8 +44,7 @@ sensor:
     state_class: measurement
     accuracy_decimals: 0
     icon: "mdi:timer-outline"
-    # Shows countdown during UPS reboot sequence
-    # Negative during normal operation
+    # Positive values indicate a reported countdown; negative values are inactive.
 
   # ==================== TIMER ANALYSIS SENSORS ====================
   # Template sensors to analyze timer behavior and fast polling state
@@ -79,27 +77,9 @@ sensor:
       float active_timers = id(active_timer_count).state;
       return (!std::isnan(active_timers) && active_timers > 0) ? 1.0 : 0.0;
     update_interval: 2s
-    # 1 = Fast polling active (2s intervals), 0 = Normal polling (30s intervals)
+    # 1 = Fast polling active (2s timer-report reads), 0 = Normal polling interval
 
-# ==================== EXPECTED BEHAVIOR ====================
-# Normal Operation (Simulation/No UPS Activity):
-# - ups_timer_shutdown: -60 (APC: -20, CyberPower: -60)
-# - ups_timer_start: -120 (CyberPower), -60 (APC reboot timer)
-# - ups_timer_reboot: -60 (varies by protocol)
-# - ups_delay_shutdown: 60 (static config)
-# - ups_delay_start: 120 (static config)
-# - active_timer_count: 0
-# - fast_polling_status: 0
-
-# During UPS Shutdown Sequence (Real Hardware):
-# - ups_timer_shutdown: 60→59→58→57... (live countdown!)
-# - Component switches to 2-second polling automatically
-# - active_timer_count: 1
-# - fast_polling_status: 1
-# - Home Assistant sees real-time countdown updates
-
-# During UPS Startup Sequence (Real Hardware):
-# - ups_timer_start: 120→119→118→117... (live countdown!)
-# - Component uses fast polling (2-second intervals)
-# - active_timer_count: 1
-# - fast_polling_status: 1
+# Timer values depend on protocol support. APC may report a live countdown;
+# CyberPower currently synthesizes inactive values from configured delays.
+# Generic HID does not implement timer-report reads. Fast polling activates
+# only when a protocol reports a positive timer value.

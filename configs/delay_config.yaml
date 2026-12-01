@@ -3,14 +3,14 @@
 # Use with: packages: delay_config: !include configs/delay_config.yaml
 
 number:
-  # Shutdown delay configuration (0-600 seconds)
+  # Shutdown delay configuration (0-600 seconds by default; protocol-dependent)
   - platform: ups_hid
     ups_hid_id: ups_monitor
     name: "UPS Shutdown Delay"
     id: ups_shutdown_delay_config
     delay_type: shutdown
     min_value: 0
-    max_value: 600
+    max_value: ${delay_shutdown_max}
     step: 10
     unit_of_measurement: "s"
     device_class: duration
@@ -18,14 +18,14 @@ number:
     icon: "mdi:timer-settings"
     mode: box
     
-  # Start/power-on delay configuration (0-600 seconds)  
+  # Start/power-on delay configuration (0-255 seconds by default; protocol-dependent)
   - platform: ups_hid
     ups_hid_id: ups_monitor
     name: "UPS Start Delay"
     id: ups_start_delay_config
     delay_type: start
     min_value: 0
-    max_value: 600
+    max_value: ${delay_start_max}
     step: 10
     unit_of_measurement: "s"
     device_class: duration
@@ -33,14 +33,14 @@ number:
     icon: "mdi:timer-settings"
     mode: box
     
-  # Reboot delay configuration (0-600 seconds)
+  # Reboot delay configuration (0-255 seconds by default; protocol-dependent)
   - platform: ups_hid
     ups_hid_id: ups_monitor
     name: "UPS Reboot Delay"
     id: ups_reboot_delay_config
     delay_type: reboot
     min_value: 0
-    max_value: 600
+    max_value: ${delay_reboot_max}
     step: 10
     unit_of_measurement: "s"
     device_class: duration
@@ -59,7 +59,7 @@ script:
             - "id(ups_start_delay_config).state"  
             - "id(ups_reboot_delay_config).state"
           level: INFO
-      # Note: These show the configuration values, not the actual UPS timer values
+      # These are delay settings reported by the UPS, not live timer countdowns.
       
   - id: apply_default_delays
     then:

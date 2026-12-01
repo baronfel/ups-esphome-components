@@ -12,6 +12,9 @@ substitutions:
   update_interval: "10s"
   protocol_timeout: "15s"
   simulation_mode: "false"
+  delay_shutdown_max: "600"
+  delay_start_max: "255"
+  delay_reboot_max: "255"
   
   # LED status pin (default for ESP32-S3-DevKitC-1)
   led_pin: "GPIO48"

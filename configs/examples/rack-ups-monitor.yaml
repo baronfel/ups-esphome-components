@@ -6,6 +6,9 @@ substitutions:
   name: "rack-ups-monitor"
   friendly_name: "Rack CyberPower UPS"
   simulation_mode: "false"        # Set to "true" for testing without hardware
+  delay_shutdown_max: "7200"
+  delay_start_max: "7200"
+  delay_reboot_max: "7200"
   
   # Override timezone if needed (defaults to Europe/Warsaw from regional template)
   timezone: "Europe/Vienna"       # Austrian timezone

@@ -23,6 +23,7 @@ class UpsDelayNumber : public number::Number, public Component {
   
   void set_parent(UpsHidComponent *parent) { this->parent_ = parent; }
   void set_delay_type(DelayType type) { this->delay_type_ = type; }
+  DelayType get_delay_type() const { return this->delay_type_; }
   
   // Called when user changes the number value
   void control(float value) override;
@@ -32,7 +33,8 @@ class UpsDelayNumber : public number::Number, public Component {
   
  protected:
   UpsHidComponent *parent_{nullptr};
-  DelayType delay_type_;
+  DelayType delay_type_{DELAY_SHUTDOWN};
+  bool has_published_value_{false};
   
   const char *delay_type_to_string() const;
 };

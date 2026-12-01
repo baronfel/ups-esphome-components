@@ -555,7 +555,8 @@ void CyberPowerProtocol::parse_delay_shutdown_report(const HidReport &report, Up
     ESP_LOGD(CP_TAG, "UPS delay shutdown: %d seconds (default, raw: 0xFFFF)", defaults::CYBERPOWER_SHUTDOWN_DELAY_SEC);
   } else {
     int16_t delay_raw = static_cast<int16_t>(delay_raw_unsigned);
-    data.config.delay_shutdown = delay_raw;
+    int32_t delay_value = delay_raw < 0 ? -static_cast<int32_t>(delay_raw) : delay_raw;
+    data.config.delay_shutdown = delay_value <= 7200 ? static_cast<int16_t>(delay_value) : -1;
     ESP_LOGD(CP_TAG, "UPS delay shutdown: %d seconds", data.config.delay_shutdown);
   }
 }
@@ -575,9 +576,13 @@ void CyberPowerProtocol::parse_delay_start_report(const HidReport &report, UpsDa
     ESP_LOGD(CP_TAG, "UPS delay start: %d seconds (default, raw: 0xFFFF)", defaults::CYBERPOWER_STARTUP_DELAY_SEC);
   } else {
     int16_t delay_raw = static_cast<int16_t>(delay_raw_unsigned);
-    data.config.delay_start = delay_raw;
+    int32_t delay_value = delay_raw < 0 ? -static_cast<int32_t>(delay_raw) : delay_raw;
+    data.config.delay_start = delay_value <= 7200 ? static_cast<int16_t>(delay_value) : -1;
     ESP_LOGD(CP_TAG, "UPS delay start: %d seconds", data.config.delay_start);
   }
+
+  // CyberPower has no separate reboot delay report; reboot uses the start delay.
+  data.config.delay_reboot = data.config.delay_start;
 }
 
 void CyberPowerProtocol::parse_realpower_nominal_report(const HidReport &report, UpsData &data) {
