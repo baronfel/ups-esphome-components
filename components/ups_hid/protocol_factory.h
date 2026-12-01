@@ -14,7 +14,7 @@ class UpsProtocolBase;
 class UpsHidComponent;
 
 /**
- * Protocol Factory with Self-Registration Support
+ * Protocol Factory with Registration Support
  * 
  * Enables protocols to register themselves automatically, following the
  * Open/Closed Principle - new protocols can be added without modifying
@@ -86,48 +86,49 @@ private:
     static void ensure_initialized();
 };
 
+} // namespace ups_hid
+} // namespace esphome
+
 /**
  * Protocol Registration Helper Macros
- * 
- * These macros enable automatic protocol registration at startup
+ *
+ * Each macro defines a function esphome::ups_hid::register_<protocol_name>().
+ * The factory calls these functions explicitly from ensure_initialized() in
+ * protocol_factory.cpp. Static-constructor self-registration is not used:
+ * ESP-IDF links component sources as a static library, and the linker drops
+ * object files that nothing references, together with their registrars.
+ * When you add a protocol, also add its register function to
+ * ProtocolFactory::ensure_initialized().
  */
-
-// Forward declare for registration macros
-class ProtocolFactory;
 
 // Register protocol for specific vendor
 #define REGISTER_UPS_PROTOCOL_FOR_VENDOR(vendor_id, protocol_name, creator_func, name_str, desc_str, prio) \
-    namespace { \
-        struct protocol_name##_registrar { \
-            protocol_name##_registrar() { \
-                esphome::ups_hid::ProtocolFactory::ProtocolInfo info; \
-                info.creator = creator_func; \
-                info.name = name_str; \
-                info.description = desc_str; \
-                info.supported_vendors = {vendor_id}; \
-                info.priority = prio; \
-                esphome::ups_hid::ProtocolFactory::register_protocol_for_vendor(vendor_id, info); \
-            } \
-        }; \
-        static protocol_name##_registrar protocol_name##_reg; \
+    namespace esphome { \
+    namespace ups_hid { \
+        void register_##protocol_name() { \
+            ProtocolFactory::ProtocolInfo info; \
+            info.creator = creator_func; \
+            info.name = name_str; \
+            info.description = desc_str; \
+            info.supported_vendors = {vendor_id}; \
+            info.priority = prio; \
+            ProtocolFactory::register_protocol_for_vendor(vendor_id, info); \
+        } \
+    } \
     }
 
 // Register fallback protocol
 #define REGISTER_UPS_FALLBACK_PROTOCOL(protocol_name, creator_func, name_str, desc_str, prio) \
-    namespace { \
-        struct protocol_name##_fallback_registrar { \
-            protocol_name##_fallback_registrar() { \
-                esphome::ups_hid::ProtocolFactory::ProtocolInfo info; \
-                info.creator = creator_func; \
-                info.name = name_str; \
-                info.description = desc_str; \
-                info.supported_vendors = {}; \
-                info.priority = prio; \
-                esphome::ups_hid::ProtocolFactory::register_fallback_protocol(info); \
-            } \
-        }; \
-        static protocol_name##_fallback_registrar protocol_name##_fallback_reg; \
+    namespace esphome { \
+    namespace ups_hid { \
+        void register_##protocol_name() { \
+            ProtocolFactory::ProtocolInfo info; \
+            info.creator = creator_func; \
+            info.name = name_str; \
+            info.description = desc_str; \
+            info.supported_vendors = {}; \
+            info.priority = prio; \
+            ProtocolFactory::register_fallback_protocol(info); \
+        } \
+    } \
     }
-
-} // namespace ups_hid
-} // namespace esphome

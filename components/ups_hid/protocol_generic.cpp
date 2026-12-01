@@ -1497,7 +1497,7 @@ void GenericHidProtocol::read_beeper_status(UpsData &data)
 }  // namespace ups_hid
 }  // namespace esphome
 
-// Protocol Factory Self-Registration
+// Protocol Factory Registration
 #include "protocol_factory.h"
 
 namespace esphome {

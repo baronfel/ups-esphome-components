@@ -100,7 +100,7 @@ Comprehensive test script for validating the NUT server component functionality.
 
 ## Protocol Development
 
-The UPS HID component uses a modern self-registering protocol system. New protocols automatically register themselves using macros:
+The UPS HID component uses a protocol registry. Each protocol defines a registration function with a macro, and the factory calls that function explicitly:
 
 ### Adding New Vendor-Specific Protocols
 
@@ -116,6 +116,8 @@ The UPS HID component uses a modern self-registering protocol system. New protoc
        "Description of my protocol", 
        100);  // Priority
    ```
+
+4. Declare and call `register_my_protocol()` in `ProtocolFactory::ensure_initialized()` (`protocol_factory.cpp`). Without this call, the linker removes the protocol from the firmware.
 
 ### Universal Compatibility
 

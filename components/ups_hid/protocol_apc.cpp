@@ -2323,7 +2323,7 @@ bool ApcHidProtocol::set_reboot_delay(int seconds) {
 } // namespace ups_hid
 } // namespace esphome
 
-// Protocol Factory Self-Registration
+// Protocol Factory Registration
 #include "protocol_factory.h"
 
 namespace esphome {

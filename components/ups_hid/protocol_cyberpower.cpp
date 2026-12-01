@@ -1262,7 +1262,7 @@ float CyberPowerProtocol::parse_frequency_from_report(const HidReport &report) {
 }  // namespace ups_hid
 }  // namespace esphome
 
-// Protocol Factory Self-Registration
+// Protocol Factory Registration
 #include "protocol_factory.h"
 
 namespace esphome {

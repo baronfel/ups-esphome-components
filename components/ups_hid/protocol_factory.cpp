@@ -8,6 +8,11 @@ namespace ups_hid {
 
 static const char *const FACTORY_TAG = "ups_hid.factory";
 
+// Defined by the registration macros in protocol_*.cpp
+void register_apc_hid_protocol();
+void register_cyberpower_hid_protocol();
+void register_generic_hid_protocol();
+
 // Static registry implementations
 std::unordered_map<uint16_t, std::vector<ProtocolFactory::ProtocolInfo>>& 
 ProtocolFactory::get_vendor_registry() {
@@ -22,13 +27,19 @@ ProtocolFactory::get_fallback_registry() {
 }
 
 void ProtocolFactory::ensure_initialized() {
-    // Registries are initialized on first access due to static storage
-    // This function exists for explicit initialization if needed
     static bool initialized = false;
-    if (!initialized) {
-        ESP_LOGD(FACTORY_TAG, "Protocol factory registries initialized");
-        initialized = true;
+    if (initialized) {
+        return;
     }
+    // Set first: the register functions call back into ensure_initialized()
+    initialized = true;
+
+    // Explicit calls keep the protocol object files in the link
+    register_apc_hid_protocol();
+    register_cyberpower_hid_protocol();
+    register_generic_hid_protocol();
+
+    ESP_LOGD(FACTORY_TAG, "Protocol factory registries initialized");
 }
 
 void ProtocolFactory::register_protocol_for_vendor(uint16_t vendor_id, 
