@@ -8,6 +8,12 @@
 namespace esphome {
 namespace ups_hid {
 
+struct UsbStringDescriptorIndices {
+    uint8_t manufacturer{0};
+    uint8_t product{0};
+    uint8_t serial{0};
+};
+
 /**
  * Abstract USB Transport Interface
  * 
@@ -28,6 +34,7 @@ public:
     virtual bool is_connected() const = 0;
     virtual uint16_t get_vendor_id() const = 0;
     virtual uint16_t get_product_id() const = 0;
+    virtual UsbStringDescriptorIndices get_string_descriptor_indices() const = 0;
     
     // HID communication
     virtual esp_err_t hid_get_report(uint8_t report_type, uint8_t report_id, 

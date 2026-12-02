@@ -238,10 +238,10 @@ bool ApcHidProtocol::read_data(UpsData &data) {
   if (success) {
     ESP_LOGD(APC_HID_TAG, "APC HID data read successful, now reading device info...");
     
-    // Read manufacturer from USB Manufacturer string descriptor (index 3)
-    // NUT shows: UPS.PowerSummary.iManufacturer, Value: 3 → Manufacturer: "APC"
+    const auto string_indices = parent_->get_string_descriptor_indices();
+
     std::string manufacturer_string;
-    esp_err_t mfr_ret = parent_->usb_get_string_descriptor(3, manufacturer_string);
+    esp_err_t mfr_ret = parent_->usb_get_string_descriptor(string_indices.manufacturer, manufacturer_string);
     
     if (mfr_ret == ESP_OK && !manufacturer_string.empty()) {
       data.device.manufacturer = manufacturer_string;
@@ -251,10 +251,8 @@ bool ApcHidProtocol::read_data(UpsData &data) {
       ESP_LOGW(APC_HID_TAG, "Failed to read USB Manufacturer descriptor: %s, leaving unset", esp_err_to_name(mfr_ret));
     }
     
-    // Read model from USB Product string descriptor (index 1)
-    // NUT shows: Product: "Back-UPS ES 700G" but need to parse out firmware info
     std::string product_string;
-    esp_err_t prod_ret = parent_->usb_get_string_descriptor(1, product_string);
+    esp_err_t prod_ret = parent_->usb_get_string_descriptor(string_indices.product, product_string);
     
     if (prod_ret == ESP_OK && !product_string.empty()) {
       // Parse out just the model name, removing firmware info like "FW:841.H1 .D USB FW:H1"
@@ -275,6 +273,12 @@ bool ApcHidProtocol::read_data(UpsData &data) {
     
     // Read additional device information (serial, firmware, etc.)
     read_device_information(data);
+    if (data.device.serial_number.empty() && string_indices.serial != 0) {
+      esp_err_t serial_ret = parent_->usb_get_string_descriptor(string_indices.serial, data.device.serial_number);
+      if (serial_ret != ESP_OK) {
+        ESP_LOGW(APC_HID_TAG, "Failed to read USB serial descriptor: %s", esp_err_to_name(serial_ret));
+      }
+    }
     
     // Read missing dynamic values identified from NUT analysis
     read_missing_dynamic_values(data);
@@ -977,9 +981,9 @@ void ApcHidProtocol::parse_firmware_version_report(const HidReport &report, UpsD
   // Similar to serial number parsing - some APC devices store firmware info in USB string descriptors
   uint8_t first_byte = report.data[1];
   
-  // CRITICAL FIX: Skip manufacturer string descriptor (index 3) which contains "APC"
-  // From the log we see that index 3 = "APC" (manufacturer), not firmware
-  if (first_byte > 0 && first_byte <= 15 && first_byte != 3) {
+  const auto string_indices = parent_->get_string_descriptor_indices();
+  if (first_byte > 0 && first_byte <= 15 && first_byte != string_indices.manufacturer &&
+      first_byte != string_indices.product && first_byte != string_indices.serial) {
     ESP_LOGD(APC_HID_TAG, "Trying firmware as USB string descriptor index: %d", first_byte);
     
     std::string firmware_from_usb;
@@ -1009,16 +1013,15 @@ void ApcHidProtocol::parse_firmware_version_report(const HidReport &report, UpsD
       ESP_LOGD(APC_HID_TAG, "USB string descriptor %d read failed or contains manufacturer info: %s, trying other methods", 
                first_byte, esp_err_to_name(ret));
     }
-  } else if (first_byte == 3) {
-    ESP_LOGD(APC_HID_TAG, "Skipping manufacturer string descriptor index 3 for firmware");
+  } else if (first_byte > 0 && (first_byte == string_indices.manufacturer ||
+             first_byte == string_indices.product || first_byte == string_indices.serial)) {
+    ESP_LOGD(APC_HID_TAG, "Skipping device identity string descriptor %d for firmware", first_byte);
   }
   
-  // FALLBACK 1 (PRIORITY): Parse firmware from the USB Product string descriptor (index 1)
-  // This is the most reliable method for APC devices based on the log
-  // Log shows: USB string descriptor 1: "Back-UPS ES 700G FW:871.O4 .I USB FW:O4"
-  ESP_LOGD(APC_HID_TAG, "Trying to read firmware from USB Product string descriptor (index 1)");
+  // FALLBACK 1: Parse firmware from the USB Product string descriptor.
+  ESP_LOGD(APC_HID_TAG, "Trying to read firmware from USB Product string descriptor");
   std::string product_with_firmware;
-  esp_err_t product_ret = parent_->usb_get_string_descriptor(1, product_with_firmware);
+  esp_err_t product_ret = parent_->usb_get_string_descriptor(string_indices.product, product_with_firmware);
   
   if (product_ret == ESP_OK && !product_with_firmware.empty() && 
       product_with_firmware.find("FW:") != std::string::npos) {

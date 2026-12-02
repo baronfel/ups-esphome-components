@@ -33,6 +33,7 @@ public:
     bool is_connected() const override;
     uint16_t get_vendor_id() const override;
     uint16_t get_product_id() const override;
+    UsbStringDescriptorIndices get_string_descriptor_indices() const override;
     
     esp_err_t hid_get_report(uint8_t report_type, uint8_t report_id, 
                            uint8_t* data, size_t* data_len, 
@@ -58,6 +59,7 @@ private:
         uint8_t ep_out{0};
         uint16_t vendor_id{0};
         uint16_t product_id{0};
+        UsbStringDescriptorIndices string_indices{};
         uint16_t max_packet_size_in{0};
         uint16_t max_packet_size_out{0};
         usb_speed_t speed{USB_SPEED_LOW};

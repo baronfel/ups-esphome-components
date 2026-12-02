@@ -51,6 +51,10 @@ uint16_t SimulatedTransport::get_product_id() const {
     return product_id_;
 }
 
+UsbStringDescriptorIndices SimulatedTransport::get_string_descriptor_indices() const {
+    return is_connected() ? UsbStringDescriptorIndices{1, 2, 3} : UsbStringDescriptorIndices{};
+}
+
 esp_err_t SimulatedTransport::hid_get_report(uint8_t report_type, uint8_t report_id, 
                                            uint8_t* data, size_t* data_len, 
                                            uint32_t timeout_ms) {

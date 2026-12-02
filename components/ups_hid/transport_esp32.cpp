@@ -86,6 +86,11 @@ uint16_t Esp32UsbTransport::get_product_id() const {
     return device_.product_id;
 }
 
+UsbStringDescriptorIndices Esp32UsbTransport::get_string_descriptor_indices() const {
+    std::lock_guard<std::mutex> lock(device_mutex_);
+    return is_connected() ? device_.string_indices : UsbStringDescriptorIndices{};
+}
+
 esp_err_t Esp32UsbTransport::hid_get_report(uint8_t report_type, uint8_t report_id, 
                                            uint8_t* data, size_t* data_len, 
                                            uint32_t timeout_ms) {
@@ -729,12 +734,13 @@ void Esp32UsbTransport::handle_new_device(uint8_t dev_addr) {
     device_.address = dev_addr;
     device_.speed = dev_info.speed;
     
-    // Get device descriptor to extract VID/PID
+    // Get device descriptor to extract VID/PID and string indices
     const usb_device_desc_t* device_desc;
     ret = usb_host_get_device_descriptor(device_.dev_hdl, &device_desc);
     if (ret == ESP_OK) {
         device_.vendor_id = device_desc->idVendor;
         device_.product_id = device_desc->idProduct;
+        device_.string_indices = {device_desc->iManufacturer, device_desc->iProduct, device_desc->iSerialNumber};
         
         ESP_LOGI(ESP32_USB_TAG, "USB device opened: VID=0x%04X, PID=0x%04X, Speed=%d", 
                  device_.vendor_id, device_.product_id, dev_info.speed);
@@ -761,6 +767,7 @@ void Esp32UsbTransport::handle_new_device(uint8_t dev_addr) {
     // Clean up on failure
     usb_host_device_close(device_.client_hdl, device_.dev_hdl);
     device_.dev_hdl = nullptr;
+    device_.string_indices = {};
 }
 
 void Esp32UsbTransport::handle_device_gone(usb_device_handle_t dev_hdl) {
@@ -782,6 +789,7 @@ void Esp32UsbTransport::handle_device_gone(usb_device_handle_t dev_hdl) {
         device_.address = 0;
         device_.vendor_id = 0;
         device_.product_id = 0;
+        device_.string_indices = {};
         
         ESP_LOGI(ESP32_USB_TAG, "USB device disconnected and cleaned up");
     }

@@ -140,8 +140,13 @@ esp_err_t UpsHidComponent::hid_set_report(uint8_t report_type, uint8_t report_id
 }
 
 esp_err_t UpsHidComponent::get_string_descriptor(uint8_t string_index, std::string& result) {
+  result.clear();
   if (!transport_) {
     return ESP_ERR_INVALID_STATE;
+  }
+  if (string_index == 0) {
+    ESP_LOGD(TAG, "USB device does not provide this string descriptor");
+    return ESP_ERR_NOT_FOUND;
   }
   return transport_->get_string_descriptor(string_index, result);
 }
@@ -156,6 +161,10 @@ uint16_t UpsHidComponent::get_vendor_id() const {
 
 uint16_t UpsHidComponent::get_product_id() const {
   return transport_ ? transport_->get_product_id() : defaults::AUTO_DETECT_PRODUCT_ID;
+}
+
+UsbStringDescriptorIndices UpsHidComponent::get_string_descriptor_indices() const {
+  return transport_ ? transport_->get_string_descriptor_indices() : UsbStringDescriptorIndices{};
 }
 
 // Core implementation methods
