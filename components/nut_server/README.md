@@ -35,6 +35,8 @@ nut_server:
   max_clients: 4                # Optional: Max simultaneous clients (1-10, default: 4)
 ```
 
+Idle client connections close after 120 seconds without a received command. This fixed timeout allows margin for clients that poll every 60 seconds.
+
 ### Complete Example with UPS HID
 
 ```yaml
