@@ -547,6 +547,7 @@ void ApcReportParser::parse_present_status_report(const HidReport &report, UpsDa
   }
   
   if (overload) {
+    data.power.overload = true;
     data.power.status += " - Overload";
   }
   
@@ -721,6 +722,7 @@ void ApcReportParser::parse_status_report(const HidReport &report, UpsData &data
   if (report.data.size() >= 3) {
     uint8_t overload_byte = report.data[2];
     if (overload_byte > 0) {
+      data.power.overload = true;
       data.power.status += " - Overload";
     }
   }
@@ -1325,8 +1327,8 @@ void ApcHidProtocol::read_missing_dynamic_values(UpsData &data) {
   // ups.firmware.aux needs to be extracted from firmware string
   // This will be handled in the existing firmware parsing logic
   
-  // Set battery status based on current battery level and charging state
-  if (!std::isnan(data.battery.level)) {
+  // Use charge level only when the UPS did not report a battery status.
+  if (data.battery.status.empty() && !std::isnan(data.battery.level)) {
     if (data.battery.level >= 90) {
       data.battery.status = battery_status::FULL;
     } else if (data.battery.level >= 20) {

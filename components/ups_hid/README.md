@@ -116,6 +116,11 @@ ups_hid:
 
 **Binary Sensor Platform**: `online`, `on_battery`, `low_battery`, `charging`, `fault`, `overload`
 
+The online and on-battery sensors use the input voltage. The charging sensor uses the UPS battery status when available.
+Otherwise, it estimates charging from input voltage and charge level. Overload is active when the UPS reports it or
+the load exceeds 95%. The fault sensor turns on when the UPS reports a fault, or when input voltage is outside the
+reported transfer limits. It also turns on when no power or battery data is valid.
+
 **Text Sensor Platform**: `manufacturer`, `model`, `status`, `protocol`, `serial_number`, `firmware_version`
 
 **Button Platform**: Beeper control (`enable`, `disable`, `mute`, `test`) + UPS testing (`battery_quick`, `battery_deep`, `ups_test`)
