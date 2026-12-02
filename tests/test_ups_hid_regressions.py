@@ -30,6 +30,77 @@ def _compile_and_run(workspace_root, tmp_path, source):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_cyberpower_test_result_and_overload(workspace_root, tmp_path):
+    source = (workspace_root / "components" / "ups_hid" / "protocol_cyberpower.cpp").read_text(
+        encoding="utf-8"
+    )
+    signatures = [
+        "void CyberPowerProtocol::parse_test_result_report(const HidReport &report, UpsData &data) {",
+        "void CyberPowerProtocol::read_missing_dynamic_values(UpsData &data) {",
+        "void CyberPowerProtocol::parse_overload_report(const HidReport &report, UpsData &data) {",
+    ]
+    harness = r"""
+#include "data_composite.h"
+#include <cassert>
+#include <vector>
+
+#define ESP_LOGD(...) ((void) 0)
+#define ESP_LOGI(...) ((void) 0)
+#define ESP_LOGW(...) ((void) 0)
+using namespace esphome::ups_hid;
+
+struct HidReport { std::vector<uint8_t> data; };
+struct CyberPowerProtocol {
+  bool read_hid_report(uint8_t, HidReport &) { return false; }
+  void parse_battery_capacity_limits_report(const HidReport &, UpsData &) {}
+  void parse_battery_chemistry_report(const HidReport &, UpsData &) {}
+  void parse_manufacturing_date_report(const HidReport &, UpsData &) {}
+  void parse_test_result_report(const HidReport &, UpsData &);
+  void read_missing_dynamic_values(UpsData &);
+  void parse_overload_report(const HidReport &, UpsData &);
+};
+
+METHODS
+
+int main() {
+  CyberPowerProtocol protocol;
+  for (const auto &test_case : {
+      std::pair<uint8_t, const char *>{1, test::RESULT_DONE_PASSED},
+      {3, test::RESULT_DONE_ERROR},
+      {5, test::RESULT_IN_PROGRESS},
+      {6, test::RESULT_NO_TEST},
+  }) {
+    UpsData data;
+    protocol.parse_test_result_report(HidReport{{0x14, test_case.first}}, data);
+    protocol.read_missing_dynamic_values(data);
+    assert(data.test.ups_test_result == test_case.second);
+  }
+  UpsData missing;
+  protocol.read_missing_dynamic_values(missing);
+  assert(missing.test.ups_test_result == test::RESULT_NO_TEST);
+  UpsData short_report;
+  protocol.parse_test_result_report(HidReport{{0x14}}, short_report);
+  protocol.read_missing_dynamic_values(short_report);
+  assert(short_report.test.ups_test_result == test::RESULT_ERROR_READING);
+
+  UpsData power;
+  power.power.load_percent = 20;
+  protocol.parse_overload_report(HidReport{{0x17, 1}}, power);
+  assert(power.power.is_overloaded());
+  power.power.status = status::ONLINE;
+  assert(power.power.is_overloaded());
+  protocol.parse_overload_report(HidReport{{0x17, 0}}, power);
+  assert(!power.power.is_overloaded());
+  power.power.load_percent = 96;
+  assert(power.power.is_overloaded());
+  power.reset();
+  assert(!power.power.is_overloaded());
+}
+"""
+    harness = harness.replace("METHODS", "\n".join(_method(source, sig) for sig in signatures))
+    _compile_and_run(workspace_root, tmp_path, harness)
+
+
 def test_binary_sensors_publish_reported_status(workspace_root, tmp_path):
     component = (workspace_root / "components" / "ups_hid" / "ups_hid.cpp").read_text(
         encoding="utf-8"

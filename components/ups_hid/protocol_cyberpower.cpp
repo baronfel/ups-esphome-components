@@ -851,8 +851,9 @@ void CyberPowerProtocol::read_missing_dynamic_values(UpsData &data) {
     }
   }
   
-  // 5. Set static/derived values based on NUT behavior  
-  data.test.ups_test_result = test::RESULT_NO_TEST;  // Default test result
+  if (data.test.ups_test_result.empty()) {
+    data.test.ups_test_result = test::RESULT_NO_TEST;
+  }
   
   // NOTE: battery_status is now properly set based on charging state in parse_present_status_report
   
