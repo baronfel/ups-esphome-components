@@ -552,3 +552,474 @@ int main() {
 }
 """
     _compile_and_run(workspace_root, tmp_path, harness.replace("METHODS", methods))
+
+
+def test_usb_control_transfer_lifetime_and_recovery(workspace_root, tmp_path):
+    source = (workspace_root / "components" / "ups_hid" / "transport_esp32.cpp").read_text(
+        encoding="utf-8"
+    )
+    context = ("struct UsbControlTransferContext {" +
+               source.split("struct UsbControlTransferContext {", 1)[1].split("\n};", 1)[0] +
+               "\n};")
+    methods = "\n".join(
+        _method(source, signature)
+        for signature in (
+            "bool Esp32UsbTransport::is_connected() const {",
+            "esp_err_t Esp32UsbTransport::hid_get_report(",
+            "esp_err_t Esp32UsbTransport::hid_set_report(",
+            "esp_err_t Esp32UsbTransport::get_string_descriptor(",
+            "esp_err_t Esp32UsbTransport::submit_control_transfer(",
+        )
+    )
+    harness = r"""
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <cctype>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#define ESP_LOGD(...) ((void) 0)
+#define ESP_LOGI(...) ((void) 0)
+#define ESP_LOGW(...) ((void) 0)
+#define ESP_LOGE(...) ((void) 0)
+#define pdMS_TO_TICKS(ms) (ms)
+using esp_err_t = int;
+constexpr int ESP_OK = 0, ESP_FAIL = 1, ESP_ERR_INVALID_ARG = 2,
+              ESP_ERR_INVALID_STATE = 3, ESP_ERR_NO_MEM = 4,
+              ESP_ERR_TIMEOUT = 5, ESP_ERR_INVALID_SIZE = 6,
+              ESP_ERR_INVALID_RESPONSE = 7;
+constexpr int pdTRUE = 1, pdFALSE = 0, USB_TRANSFER_STATUS_COMPLETED = 0;
+constexpr uint8_t USB_BM_REQUEST_TYPE_DIR_IN = 0x80,
+                  USB_BM_REQUEST_TYPE_DIR_OUT = 0,
+                  USB_BM_REQUEST_TYPE_TYPE_CLASS = 0x20,
+                  USB_BM_REQUEST_TYPE_TYPE_STANDARD = 0,
+                  USB_BM_REQUEST_TYPE_RECIP_INTERFACE = 1,
+                  USB_BM_REQUEST_TYPE_RECIP_DEVICE = 0,
+                  USB_B_REQUEST_GET_DESCRIPTOR = 6,
+                  USB_B_DESCRIPTOR_TYPE_STRING = 3;
+namespace timing {
+constexpr uint32_t USB_CONTROL_TRANSFER_TIMEOUT_MS = 100;
+constexpr uint32_t USB_SEMAPHORE_TIMEOUT_MS = 100;
+}
+const char *esp_err_to_name(esp_err_t) { return "error"; }
+
+struct FakeSemaphore {
+  std::mutex mutex;
+  bool given{false};
+};
+using SemaphoreHandle_t = FakeSemaphore *;
+#pragma pack(push, 1)
+struct usb_setup_packet_t {
+  uint8_t bmRequestType, bRequest;
+  uint16_t wValue, wIndex, wLength;
+};
+#pragma pack(pop)
+static_assert(sizeof(usb_setup_packet_t) == 8);
+struct usb_transfer_t {
+  uint8_t *data_buffer;
+  size_t data_buffer_size;
+  void *device_handle;
+  uint8_t bEndpointAddress;
+  size_t num_bytes;
+  uint32_t timeout_ms;
+  void *context;
+  void (*callback)(usb_transfer_t *);
+  int status, actual_num_bytes;
+  std::atomic<bool> in_flight{false};
+};
+
+std::atomic<int> transfers_allocated{0}, transfers_freed{0};
+std::atomic<int> semaphores_created{0}, semaphores_deleted{0};
+std::atomic<usb_transfer_t *> pending_transfer{nullptr};
+int submissions = 0, next_status = USB_TRANSFER_STATUS_COMPLETED;
+bool fail_semaphore = false, fail_submit = false, complete_on_submit = true;
+bool force_timeout = false, complete_at_timeout = false, invalid_length = false;
+std::vector<uint8_t> next_response, last_payload;
+usb_setup_packet_t last_setup{};
+std::mutex *probe_device_mutex = nullptr;
+
+void probe_lock(bool should_be_locked) {
+  if (!probe_device_mutex) return;
+  bool locked = false;
+  std::thread probe([&] {
+    locked = !probe_device_mutex->try_lock();
+    if (!locked) probe_device_mutex->unlock();
+  });
+  probe.join();
+  assert(locked == should_be_locked);
+}
+
+esp_err_t usb_host_transfer_alloc(size_t size, int, usb_transfer_t **out) {
+  auto *transfer = new usb_transfer_t{};
+  transfer->data_buffer = new uint8_t[size]{};
+  transfer->data_buffer_size = size;
+  *out = transfer;
+  ++transfers_allocated;
+  return ESP_OK;
+}
+esp_err_t usb_host_transfer_free(usb_transfer_t *transfer) {
+  assert(!transfer->in_flight.load());
+  delete[] transfer->data_buffer;
+  delete transfer;
+  ++transfers_freed;
+  return ESP_OK;
+}
+SemaphoreHandle_t xSemaphoreCreateBinary() {
+  if (fail_semaphore) return nullptr;
+  ++semaphores_created;
+  return new FakeSemaphore;
+}
+void vSemaphoreDelete(SemaphoreHandle_t semaphore) {
+  delete semaphore;
+  ++semaphores_deleted;
+}
+void xSemaphoreGive(SemaphoreHandle_t semaphore) {
+  std::lock_guard<std::mutex> lock(semaphore->mutex);
+  semaphore->given = true;
+}
+void complete_transfer(usb_transfer_t *transfer) {
+  assert(transfer && transfer->in_flight.exchange(false));
+  transfer->status = next_status;
+  transfer->actual_num_bytes = static_cast<int>(sizeof(usb_setup_packet_t));
+  if ((last_setup.bmRequestType & USB_BM_REQUEST_TYPE_DIR_IN) != 0) {
+    size_t count = std::min(next_response.size(), transfer->data_buffer_size - sizeof(usb_setup_packet_t));
+    memcpy(transfer->data_buffer + sizeof(usb_setup_packet_t), next_response.data(), count);
+    transfer->actual_num_bytes += static_cast<int>(count);
+  } else {
+    transfer->actual_num_bytes = static_cast<int>(transfer->num_bytes);
+  }
+  if (invalid_length) transfer->actual_num_bytes = static_cast<int>(transfer->data_buffer_size + 1);
+  transfer->callback(transfer);
+}
+void complete_pending() {
+  auto *transfer = pending_transfer.exchange(nullptr);
+  complete_transfer(transfer);
+}
+int xSemaphoreTake(SemaphoreHandle_t semaphore, uint32_t) {
+  probe_lock(false);
+  if (complete_at_timeout) {
+    complete_pending();
+    return pdFALSE;
+  }
+  if (force_timeout) return pdFALSE;
+  std::lock_guard<std::mutex> lock(semaphore->mutex);
+  return semaphore->given ? pdTRUE : pdFALSE;
+}
+esp_err_t usb_host_transfer_submit_control(void *, usb_transfer_t *transfer) {
+  probe_lock(true);
+  ++submissions;
+  last_setup = *reinterpret_cast<usb_setup_packet_t *>(transfer->data_buffer);
+  last_payload.assign(transfer->data_buffer + sizeof(usb_setup_packet_t),
+                      transfer->data_buffer + transfer->num_bytes);
+  if (fail_submit) return ESP_FAIL;
+  assert(!pending_transfer.load());
+  transfer->in_flight.store(true);
+  pending_transfer.store(transfer);
+  if (complete_on_submit) complete_pending();
+  return ESP_OK;
+}
+
+enum class UsbControlTransferState : uint8_t { IDLE, IN_FLIGHT, TIMED_OUT };
+
+CONTEXT
+
+struct Esp32UsbTransport {
+  struct Device {
+    void *dev_hdl{reinterpret_cast<void *>(1)};
+    void *client_hdl{reinterpret_cast<void *>(2)};
+    uint8_t interface_num{4};
+  } device_;
+  std::mutex device_mutex_, control_transfer_mutex_;
+  std::atomic<bool> connected_{true}, initialized_{true};
+  std::shared_ptr<std::atomic<UsbControlTransferState>> control_transfer_state_{
+      std::make_shared<std::atomic<UsbControlTransferState>>(UsbControlTransferState::IDLE)};
+  std::string error;
+  void set_last_error(const std::string &message) { error = message; }
+  bool is_connected() const;
+  esp_err_t hid_get_report(uint8_t, uint8_t, uint8_t *, size_t *, uint32_t);
+  esp_err_t hid_set_report(uint8_t, uint8_t, const uint8_t *, size_t, uint32_t);
+  esp_err_t get_string_descriptor(uint8_t, std::string &);
+  esp_err_t submit_control_transfer(usb_transfer_t *, uint32_t, uint8_t *, size_t *,
+                                    std::unique_lock<std::mutex> &);
+};
+
+METHODS
+
+void assert_balanced() {
+  assert(!pending_transfer.load());
+  assert(transfers_allocated.load() == transfers_freed.load());
+  assert(semaphores_created.load() == semaphores_deleted.load());
+}
+
+int main() {
+  Esp32UsbTransport transport;
+  uint8_t buffer[80]{};
+  size_t length = sizeof(buffer);
+  next_response = {0xa1, 0xb2, 0xc3};
+  probe_device_mutex = &transport.device_mutex_;
+  assert(transport.hid_get_report(3, 7, buffer, &length, 10) == ESP_OK);
+  probe_device_mutex = nullptr;
+  assert(length == 3 && buffer[0] == 0xa1 && buffer[2] == 0xc3);
+  assert(last_setup.bRequest == 1 && last_setup.wValue == 0x0307);
+  assert(last_setup.wIndex == 4 && last_setup.wLength == 64);
+  assert_balanced();
+
+  const uint8_t payload[] = {7, 42};
+  assert(transport.hid_set_report(3, 8, payload, sizeof(payload), 10) == ESP_OK);
+  assert(last_setup.bRequest == 9 && last_setup.wValue == 0x0308);
+  assert(last_payload == std::vector<uint8_t>({7, 42}));
+  assert_balanced();
+
+  std::string result;
+  next_response = {8, 3, 'A', 0, 'B', 0, ' ', 0};
+  assert(transport.get_string_descriptor(2, result) == ESP_OK && result == "AB");
+  assert(last_setup.bRequest == USB_B_REQUEST_GET_DESCRIPTOR && last_setup.wValue == 0x0302);
+  next_response = {2, 4};
+  assert(transport.get_string_descriptor(2, result) == ESP_ERR_INVALID_RESPONSE && result.empty());
+  next_response = {1};
+  assert(transport.get_string_descriptor(2, result) == ESP_ERR_INVALID_SIZE);
+  assert_balanced();
+
+  fail_submit = true;
+  length = sizeof(buffer);
+  assert(transport.hid_get_report(3, 7, buffer, &length, 10) == ESP_FAIL && length == 0);
+  fail_submit = false;
+  fail_semaphore = true;
+  assert(transport.hid_set_report(3, 8, payload, sizeof(payload), 10) == ESP_ERR_NO_MEM);
+  fail_semaphore = false;
+  next_status = 1;
+  length = sizeof(buffer);
+  assert(transport.hid_get_report(3, 7, buffer, &length, 10) == ESP_FAIL && length == 0);
+  next_status = USB_TRANSFER_STATUS_COMPLETED;
+  invalid_length = true;
+  length = sizeof(buffer);
+  assert(transport.hid_get_report(3, 7, buffer, &length, 10) == ESP_ERR_INVALID_SIZE && length == 0);
+  invalid_length = false;
+  assert_balanced();
+
+  complete_on_submit = false;
+  force_timeout = true;
+  length = sizeof(buffer);
+  assert(transport.hid_get_report(3, 7, buffer, &length, 10) == ESP_ERR_TIMEOUT && length == 0);
+  assert(!transport.is_connected());
+  assert(transport.control_transfer_state_->load() == UsbControlTransferState::TIMED_OUT);
+  assert(transfers_allocated.load() - transfers_freed.load() == 1);
+  int previous_submissions = submissions;
+  assert(transport.hid_set_report(3, 8, payload, sizeof(payload), 10) == ESP_ERR_INVALID_STATE);
+  assert(submissions == previous_submissions);
+  assert(transfers_allocated.load() - transfers_freed.load() == 1);
+  complete_pending();
+  assert(transport.is_connected());
+  assert(transport.control_transfer_state_->load() == UsbControlTransferState::IDLE);
+  assert_balanced();
+
+  assert(transport.hid_set_report(3, 8, payload, sizeof(payload), 10) == ESP_ERR_TIMEOUT);
+  complete_pending();
+  result = "stale";
+  assert(transport.get_string_descriptor(2, result) == ESP_ERR_TIMEOUT && result.empty());
+  complete_pending();
+  assert_balanced();
+
+  force_timeout = false;
+  complete_at_timeout = true;
+  length = sizeof(buffer);
+  assert(transport.hid_get_report(3, 7, buffer, &length, 10) == ESP_ERR_TIMEOUT);
+  assert(transport.is_connected());
+  assert(transport.control_transfer_state_->load() == UsbControlTransferState::IDLE);
+  complete_at_timeout = false;
+  complete_on_submit = true;
+  next_response = {42};
+  length = sizeof(buffer);
+  assert(transport.hid_get_report(3, 7, buffer, &length, 10) == ESP_OK && buffer[0] == 42);
+  assert_balanced();
+
+  complete_on_submit = false;
+  force_timeout = true;
+  for (int i = 0; i < 128; ++i) {
+    std::thread callback([] {
+      usb_transfer_t *transfer = nullptr;
+      while (!(transfer = pending_transfer.exchange(nullptr))) std::this_thread::yield();
+      complete_transfer(transfer);
+    });
+    length = sizeof(buffer);
+    assert(transport.hid_get_report(3, 7, buffer, &length, 10) == ESP_ERR_TIMEOUT);
+    callback.join();
+    assert(transport.is_connected());
+    assert(transport.control_transfer_state_->load() == UsbControlTransferState::IDLE);
+    assert_balanced();
+  }
+
+  std::weak_ptr<std::atomic<UsbControlTransferState>> pending_lifetime;
+  {
+    auto temporary = std::make_unique<Esp32UsbTransport>();
+    pending_lifetime = temporary->control_transfer_state_;
+    length = sizeof(buffer);
+    assert(temporary->hid_get_report(3, 7, buffer, &length, 10) == ESP_ERR_TIMEOUT);
+  }
+  assert(!pending_lifetime.expired());
+  complete_pending();
+  assert(pending_lifetime.expired());
+  assert_balanced();
+}
+"""
+    _compile_and_run(workspace_root, tmp_path, harness.replace("CONTEXT", context).replace("METHODS", methods))
+
+
+def test_disconnect_during_poll_does_not_exhaust_retries(workspace_root, tmp_path):
+    source = (workspace_root / "components" / "ups_hid" / "ups_hid.cpp").read_text(
+        encoding="utf-8"
+    )
+    method = _method(source, "void UpsHidComponent::update() {")
+    harness = r"""
+#include <cassert>
+#include <cstdint>
+#include <memory>
+
+#define ESP_LOGD(...) ((void) 0)
+#define ESP_LOGI(...) ((void) 0)
+#define ESP_LOGW(...) ((void) 0)
+#define ESP_LOGE(...) ((void) 0)
+
+uint32_t millis() { return 123; }
+struct Transport {
+  bool connected{true};
+  bool is_connected() const { return connected; }
+};
+struct UpsHidComponent {
+  Transport *transport_;
+  std::unique_ptr<int> active_protocol_;
+  uint32_t consecutive_failures_{0}, max_consecutive_failures_{5}, last_successful_read_{0};
+  bool detect_success{false}, read_success{false}, disconnect_during_detection{false};
+  bool disconnect_during_read{false}, failed{false};
+  int sensor_updates{0}, timer_updates{0};
+  bool detect_protocol() {
+    if (disconnect_during_detection) transport_->connected = false;
+    if (detect_success) active_protocol_ = std::make_unique<int>(1);
+    return detect_success;
+  }
+  bool read_ups_data() {
+    if (disconnect_during_read) transport_->connected = false;
+    return read_success;
+  }
+  void update_sensors() { ++sensor_updates; }
+  void check_and_update_timers() { ++timer_updates; }
+  void mark_failed() { failed = true; }
+  void update();
+};
+
+METHOD
+
+int main() {
+  Transport transport;
+  UpsHidComponent component{&transport};
+  component.consecutive_failures_ = 5;
+  component.disconnect_during_detection = true;
+  component.update();
+  assert(!component.failed && component.consecutive_failures_ == 5);
+
+  transport.connected = true;
+  component.disconnect_during_detection = false;
+  component.detect_success = true;
+  component.read_success = true;
+  component.update();
+  assert(component.active_protocol_ && component.consecutive_failures_ == 0);
+  assert(component.sensor_updates == 1 && component.timer_updates == 1);
+  assert(component.last_successful_read_ == 123);
+
+  component.last_successful_read_ = 100;
+  component.disconnect_during_read = true;
+  component.update();
+  assert(component.active_protocol_ && component.consecutive_failures_ == 0);
+  assert(component.sensor_updates == 1 && component.timer_updates == 1);
+  assert(component.last_successful_read_ == 100);
+
+  transport.connected = true;
+  component.consecutive_failures_ = 5;
+  component.read_success = false;
+  component.update();
+  assert(component.active_protocol_ && component.consecutive_failures_ == 5);
+
+  transport.connected = true;
+  component.disconnect_during_read = false;
+  component.update();
+  assert(!component.active_protocol_ && component.consecutive_failures_ == 0);
+
+  component.detect_success = false;
+  component.consecutive_failures_ = 5;
+  component.update();
+  assert(component.failed);
+}
+"""
+    _compile_and_run(workspace_root, tmp_path, harness.replace("METHOD", method))
+
+
+def test_disconnected_poll_preserves_previous_data(workspace_root, tmp_path):
+    source = (workspace_root / "components" / "ups_hid" / "ups_hid.cpp").read_text(
+        encoding="utf-8"
+    )
+    method = _method(source, "bool UpsHidComponent::read_ups_data() {")
+    harness = r"""
+#include <cassert>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <utility>
+#include "data_composite.h"
+
+#define ESP_LOGV(...) ((void) 0)
+#define ESP_LOGW(...) ((void) 0)
+using namespace esphome::ups_hid;
+struct Transport {
+  bool connected{true};
+  bool is_connected() const { return connected; }
+};
+struct Protocol {
+  Transport *transport_;
+  bool disconnect{false};
+  bool read_data(UpsData &data) {
+    data.battery.level = 25;
+    data.device.model = "new model";
+    if (disconnect) transport_->connected = false;
+    return true;
+  }
+};
+struct UpsHidComponent {
+  Transport *transport_;
+  std::unique_ptr<Protocol> active_protocol_;
+  std::mutex data_mutex_;
+  UpsData ups_data_;
+  bool read_ups_data();
+};
+
+METHOD
+
+int main() {
+  Transport transport;
+  UpsHidComponent component{&transport};
+  component.active_protocol_ = std::make_unique<Protocol>(Protocol{&transport, true});
+  component.ups_data_.battery.level = 90;
+  component.ups_data_.power.input_voltage = 120;
+  component.ups_data_.device.model = "previous model";
+  component.ups_data_.device.detected_protocol = DeviceInfo::PROTOCOL_CYBERPOWER_HID;
+
+  assert(!component.read_ups_data());
+  assert(component.ups_data_.battery.level == 90 && component.ups_data_.power.input_voltage == 120);
+  assert(component.ups_data_.device.model == "previous model");
+
+  transport.connected = true;
+  component.active_protocol_->disconnect = false;
+  assert(component.read_ups_data());
+  assert(component.ups_data_.battery.level == 25 && std::isnan(component.ups_data_.power.input_voltage));
+  assert(component.ups_data_.device.model == "new model");
+  assert(component.ups_data_.device.detected_protocol == DeviceInfo::PROTOCOL_CYBERPOWER_HID);
+}
+"""
+    _compile_and_run(workspace_root, tmp_path, harness.replace("METHOD", method))

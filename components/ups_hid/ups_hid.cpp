@@ -18,6 +18,7 @@
 #include <cinttypes>
 #include <functional>
 #include <cmath>
+#include <utility>
 
 namespace esphome {
 namespace ups_hid {
@@ -53,6 +54,9 @@ void UpsHidComponent::update() {
       ESP_LOGI(TAG, log_messages::PROTOCOL_DETECTED);
       consecutive_failures_ = 0;
     } else {
+      if (!transport_->is_connected()) {
+        return;
+      }
       consecutive_failures_++;
       ESP_LOGW(TAG, log_messages::DETECTION_FAILED, consecutive_failures_);
       
@@ -65,7 +69,11 @@ void UpsHidComponent::update() {
   }
   
   // Normal data reading with active protocol
-  if (read_ups_data()) {
+  bool read_success = read_ups_data();
+  if (!transport_->is_connected()) {
+    return;
+  }
+  if (read_success) {
     update_sensors();
     consecutive_failures_ = 0;
     last_successful_read_ = millis();
@@ -251,17 +259,13 @@ bool UpsHidComponent::read_ups_data() {
   
   std::lock_guard<std::mutex> lock(data_mutex_);
   
-  // Preserve the detected protocol before reset
-  DeviceInfo::DetectedProtocol current_protocol = ups_data_.device.detected_protocol;
-  
-  // Reset data before reading
-  ups_data_.reset();
-  
-  // Restore the detected protocol after reset
-  ups_data_.device.detected_protocol = current_protocol;
-  
-  // Read data through protocol
-  bool success = active_protocol_->read_data(ups_data_);
+  UpsData next_data;
+  next_data.device.detected_protocol = ups_data_.device.detected_protocol;
+  bool success = active_protocol_->read_data(next_data);
+  if (!transport_->is_connected()) {
+    return false;
+  }
+  ups_data_ = std::move(next_data);
   
   if (success) {
     ESP_LOGV(TAG, "Successfully read UPS data");

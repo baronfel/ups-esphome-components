@@ -212,6 +212,7 @@ logger:
 
 #### 3. USB communication errors
 - Increase timeout: `protocol_timeout: 15s`
+- If a USB transfer stays pending after a timeout, disconnect and reconnect the UPS.
 - Restart ESP32-S3 device
 - Verify stable power supply
 

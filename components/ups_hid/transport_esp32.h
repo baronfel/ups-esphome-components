@@ -8,12 +8,19 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include <memory>
 #include <mutex>
 #include <set>
 #include <atomic>
 
 namespace esphome {
 namespace ups_hid {
+
+enum class UsbControlTransferState : uint8_t {
+    IDLE,
+    IN_FLIGHT,
+    TIMED_OUT,
+};
 
 /**
  * ESP32 USB Transport Implementation
@@ -69,6 +76,9 @@ private:
     mutable std::mutex device_mutex_;
     std::atomic<bool> connected_{false};
     std::atomic<bool> initialized_{false};
+    std::mutex control_transfer_mutex_;
+    std::shared_ptr<std::atomic<UsbControlTransferState>> control_transfer_state_{
+        std::make_shared<std::atomic<UsbControlTransferState>>(UsbControlTransferState::IDLE)};
     
     // USB Host Library management
     TaskHandle_t usb_lib_task_handle_{nullptr};
@@ -94,10 +104,9 @@ private:
     esp_err_t find_endpoints();
     
     void set_last_error(const std::string& error);
-    esp_err_t submit_control_transfer(uint8_t bmRequestType, uint8_t bRequest,
-                                    uint16_t wValue, uint16_t wIndex,
-                                    uint8_t* data, size_t data_len,
-                                    uint32_t timeout_ms);
+    esp_err_t submit_control_transfer(usb_transfer_t *transfer, uint32_t timeout_ms,
+                                      uint8_t *response, size_t *response_len,
+                                      std::unique_lock<std::mutex> &device_lock);
 };
 
 } // namespace ups_hid
